@@ -29,7 +29,7 @@ the output is a formatted string. For more control over the output, please get t
 user.calculate_time_estimate(server) instead
 
 time sum is the main estimate, while the min are weaker, more general estimates.
-"""
+""" #line 738 pplz
 
 
 class Settings:
@@ -107,11 +107,16 @@ class LevelRole(Role):
     def get_all(self): #method to obtain all the role's attributes
         return self.rolename,self.xpboost,self.levelgranted
     
+    def __str__(self):
+        return f'{self.rolename}'
+    
 class NonLevelRole(Role):
     def __init__(self,rolename:str,xpboost:float):
         super().__init__(rolename,xpboost)
         Role.Non_level_roles.append(self) #add the role to the non-level roles list
 
+    def __str__(self):
+        return f'{self.rolename}'
 
 
 class Server:
@@ -268,6 +273,39 @@ class Server:
         
         return custom
         
+        
+    
+    @staticmethod
+    def experimental() -> 'Server':       
+        "Custom preset for the Murder Drones Discord Server profile and returns it"
+
+        Role.empty_lists() #empty any existing roles in the lists
+        #default main settings
+        def_settings = Settings("linear" , 1 , float('inf') , False , False)
+
+        #default message settings
+        message_settings = XPSettings(15,40,60)
+
+        #default voice settings
+        voice_settings = VoiceXP(15,40,180,2) 
+
+        #Roles
+        baby_bean = LevelRole('baby_bean',0.1,1)
+        worker_drone = LevelRole('worker_drone',0.1,5)
+        murder_drone = LevelRole('murder_drone',0,35)
+        cabin_fever_subject = LevelRole('cabin_fever_subject',0,60)
+        level_role_list = [baby_bean,worker_drone,murder_drone,cabin_fever_subject]
+
+
+        jcjenson_shareholder = NonLevelRole('jcjenson_shareholder',0.15)
+        non_level_role_list = [jcjenson_shareholder]
+        #role lists are stored within the role class
+        
+        mdds = Server(def_settings,message_settings,voice_settings,level_role_list,non_level_role_list)
+        mdds.server_name = 'mdds'
+        #returns a server object
+        return mdds
+
     @staticmethod
     def my_own_custom():
         "TEMPLATE METHOD"
@@ -513,7 +551,7 @@ Preset list:
                 self.user_roles.remove(role)
 
     def update_level_roles(self, server : Server): #works using the current level
-        
+        "Edits the user's roles based on their current level"
         settings = server.def_settings
 
         for role in server.Level_roles_list: #this loops adds any level roles the user has unlocked to our dynamic list
@@ -660,7 +698,7 @@ Preset list:
         self.current_xp = self.initial_xp
 
         time_sum = 0
-
+        print(self.xp_segment_list)
         #worth noting that stack reward is taken into account in the update_level_roles function
         #first condition is if boosts stack (excluding voteboost)
         if def_settings.stack_boosters:
@@ -676,17 +714,18 @@ Preset list:
 
                 boosted_multiplier = xp_multiplier
                 for role in self.user_roles: #add the boost from every role
-                    boosted_multiplier += role.xpboost
+                    boosted_multiplier += role.xpboost ; print(role)
                     
                 
                 boosted_daily_rate = daily_xp_rate * boosted_multiplier
                 
                 time_for_segment = segment / boosted_daily_rate #time in minutes for the segment
-                
+                print(f"time for {self.user_roles}: {time_for_segment}")
                 #increment the time sum
                 time_sum += time_for_segment
             
         else: #if boosts don't stack
+            print(self.xp_segment_list)
             for segment in self.xp_segment_list:
                 
                 self.update_level_roles(server) #updates the user's roles based on current level for a segment
@@ -694,10 +733,18 @@ Preset list:
                 try:
                     self.current_level = server.Level_roles_list[server.Level_roles_list.index(self.user_roles[-1]) + 1].get_level #set the current level to the next level role
                 except IndexError:
-                    pass #index error means the user has the highest level role
+                    #index error means the user has the highest level role or no roles at all
+                    if self.current_level >= server.Level_roles_list[0].get_level:
+                        #get my brain to work on this cuz im lost
+                        self.current_level >= server.Level_roles_list[0].get_level
 
-                largest_boost = Role.find_largest_boost(self.user_roles) #find the largest boost from the user's roles
+
+
+
                 
+                #print(f"role before boost: {self.user_roles[0]}")
+                largest_boost = Role.find_largest_boost(self.user_roles) #find the largest boost from the user's roles
+                print(largest_boost)
                 boosted_multiplier = xp_multiplier + largest_boost
                 
                 boosted_daily_rate = daily_xp_rate * boosted_multiplier
@@ -707,6 +754,8 @@ Preset list:
                     errorMessage = "You can't gain xp if you don't chat or speak in vc."
                     return print(errorMessage) if __name__ =='__main__' else errorMessage
                 
+                try: print(f"time for {self.user_roles[0]}: {time_for_segment}") 
+                except:pass
                 #increment the time sum
                 time_sum += time_for_segment
                 
@@ -775,7 +824,7 @@ Preset list:
         if minavg_chat_time == str(minavg_chat_time): return print(minavg_chat_time)
 
 
-        if server.voice_settings.voice: #if voice settings enabled
+        if (server.voice_settings.voice and (self.voiceperweek > 0)): #if voice settings enabled and person chats in vc
 
             display_text = f"""{"-"*45}
 Here are the estimates:
@@ -819,37 +868,18 @@ def test_mdds():
     Calculator.general_settings,Calculator.roles,Calculator.message_settings,Calculator.voice_settings=Preset.preset_mdds()
     Calculator.initialise_all_class_variables()
     Calculator.calculator_function()'''
-
-    user = User(60,0,0,60,0,True) #create user
-    print(user.get_all_constants())
+    role = LevelRole("tata",0,20)
+    print(f"{role}")
+    user = User(61,0,0,60,0,False) #create user
+    server = Server.experimental() #get server settings
+    user.target_xp(server) #obtain the total xp needed + xp per segment
+    time_sum = user.message_xp_time(server) #obtain the time estimate in days
+    user.display_time_estimate(time_sum,server) #display result
     
     
-    server = Server.create_mdds() #get server settings
-    
-    
-    print(user.target_xp(server))
-    #user.add_role(server.Non_level_roles_list[0]) #add the shareholder role
-    
-    print([x.get_level for x in user.roles_traversed])
-    print("This is the time estimate:",user.message_xp_time(server),"days")
-
-    """user.current_level = user.initial_level
-    user.update_level_roles(server)
-    print([x.get_name for x in user.user_roles],[x.get_name for x in server.Level_roles_list]) ; print(server.Level_roles_list.index(user.user_roles[-1]) + 1,print(user.user_roles[-1].get_name),print())
-    try:
-        user.current_level = server.Level_roles_list[server.Level_roles_list.index(user.user_roles[-1]) + 1].get_level #gonna need a try catch for index error here
-    except IndexError:
-        pass
-    print(user.current_level)#; user.remove_all_level_roles(server)
-    user.update_level_roles(server)
-    print([x.get_name for x in user.user_roles]) ; print(server.Level_roles_list.index(user.user_roles[-1]) + 1,print(user.user_roles[-1].get_name))
-    user.current_level = server.Level_roles_list[server.Level_roles_list.index(user.user_roles[-1]) + 1].get_level #gonna need a try catch for index error here
-    print(user.current_level)
-    user.update_level_roles(server)
-    print([x.get_name for x in user.user_roles]) """
     
 def test_default():
-    user = User(60,0,0,60,0,True)
+    user = User(60,0,0,60,0,False)
     server = Server.preset_default()
 
     print(user.target_xp(server))
@@ -857,4 +887,5 @@ def test_default():
     user.display_time_estimate(time_sum)
 
 if __name__=='__main__':
-    User.Selection_screen() #run the selection screen
+    #User.Selection_screen() #run the selection screen
+    test_mdds()
