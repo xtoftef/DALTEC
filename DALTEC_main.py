@@ -41,16 +41,17 @@ class Settings:
         self.stack_boosters = stack_boosters
 
 class XPSettings:
-    def __init__(self,min_xp,max_xp,cooldown):
+    def __init__(self,min_xp=15,max_xp=40,cooldown=60):
+        "cooldown in seconds"
         self.min_xp = min_xp
         self.max_xp = max_xp
         self.cooldown = cooldown #in seconds
 
 class VoiceXP(XPSettings):
-    def __init__(self,min_xp,max_xp,cooldown,min_members):
+    def __init__(self,min_xp=15,max_xp=40,cooldown=180,min_members=5, voice=True):
         super().__init__(min_xp,max_xp,cooldown)
         self.min_members = min_members
-        self.voice = True
+        self.voice = voice
     
 
 
@@ -72,7 +73,12 @@ class Role: #We need a role class since arcane allows some role to have xp boost
         return self.xpboost
     
     def get_all(self): #method to obtain all the role's attributes
-        return self.rolename, self.xpboost
+        result = {
+            "rolename":self.rolename,
+            "xpboost":self.xpboost,
+            }
+        
+        return result
 
     @staticmethod
     def empty_lists(): #method to empty the level and non-level role lists
@@ -104,8 +110,14 @@ class LevelRole(Role):
     def get_level(self): #method to obtain the level at which the role is given
         return self.levelgranted
     
+    
     def get_all(self): #method to obtain all the role's attributes
-        return self.rolename,self.xpboost,self.levelgranted
+        result = {
+            "rolename":self.rolename,
+            "xpboost":self.xpboost,
+            "levelgranted": self.levelgranted,
+            }
+        return result
     
     def __str__(self):
         return f'{self.rolename}'
@@ -120,7 +132,9 @@ class NonLevelRole(Role):
 
 
 class Server:
-    def __init__(self, def_settings:Settings=None, message_settings:XPSettings=None, voice_settings:VoiceXP=None, Level_roles_list=[], Non_level_roles_list=[]):
+    def __init__(self, def_settings=Settings(), message_settings = XPSettings(), 
+                 voice_settings = VoiceXP(), Level_roles_list:list[LevelRole]=[], 
+                 Non_level_roles_list:list[NonLevelRole] = []):
         self.server_name = None
         self.def_settings = def_settings #class obejct | Settings
         self.message_settings = message_settings #class object | XP settings
@@ -142,7 +156,7 @@ class Server:
         voice_settings.voice = False
 
         #Roles
-        None
+            #None
         
         default = Server(def_settings, message_settings, voice_settings,[],[])
 
@@ -162,7 +176,7 @@ class Server:
         voice_settings = VoiceXP(15,40,180,2) 
 
         #Roles
-        None
+            #None
         
         premium = Server(def_settings, message_settings, voice_settings,[],[])
 
@@ -231,7 +245,7 @@ class Server:
             voice_max_xp = int(input("Maximum voice xp gained per message:"))
             voice_cooldown = int(input("Cooldown between xp being gained:"))
             
-            voice_xp = VoiceXP(voice_min_xp,voice_max_xp,voice_cooldown,"can't even use that, who cares")
+            voice_xp = VoiceXP(voice_min_xp,voice_max_xp,voice_cooldown)
         else: 
             voice_xp = VoiceXP(0,0,0,0) #no settings basically
             voice_xp.voice = False
@@ -266,7 +280,7 @@ class Server:
                 if next_role == "end":
                     break
                 name , boost, level = next_role.strip().split(",")
-                non_level_role_list.append(NonLevelRole(name,boost))
+                non_level_role_list.append(NonLevelRole(name,float(boost)))
         
         custom = Server(def_settings,message_xp,voice_xp,level_role_list,non_level_role_list)
         custom.server_name = server_name
@@ -372,6 +386,21 @@ class UserDynamic:
     def set_current_xp(self,new_xp):
         self.current_xp = new_xp
 
+
+class UserInputValidationException(Exception):
+    def __init__(self) -> None:
+        self.exceptions:list[Exception] = []
+        super().__init__()
+    
+    def add_exception(self,exception:Exception):
+        self.exceptions.append(exception)
+
+    def __str__(self) -> str:
+        msg = "ERROR: Server settings validation fail for the following reasons:"
+        for error in self.exceptions:
+            msg += ("\n\t" + str(error))
+        return msg
+
 class User(UserConstants,UserDynamic):
     """User class, chatperday and voiceperweek are in minutes"""
     #Child class for the user, important for storing user-specific data
@@ -391,7 +420,7 @@ class User(UserConstants,UserDynamic):
             initial_level=int(input("Enter the level you are at currently:"))
             initial_xp=int(input("Enter the amount of xp you currently have:"))
             chatperday=eval(input("How many minutes do you chat everyday?:"))
-            if server.voice_settings.voice: #default doesn't have voice xp
+            if server.voice_settings.voice and server.voice_settings != None: # type: ignore #default doesn't have voice xp | handled with check
                 voiceperweek=eval(input('How many minutes do you speak in VC per week?:'))
             else:
                 voiceperweek = 0
@@ -400,7 +429,7 @@ class User(UserConstants,UserDynamic):
             voteboost=True if voteboost in ('y','yes','yeah') else False
         except TypeError:
             print("Invalid input, please try again")
-            return User.create_user()
+            return User.create_user(server)
 
         user = User(level_wanted,initial_level,initial_xp,chatperday,voiceperweek,voteboost)
         user.current_level = initial_level
@@ -461,11 +490,16 @@ Preset list:
             failcount+=1
             return User.Selection_screen(failcount)
         
-        isValid, error_message = user.validation_checks(server)
-        if not isValid:
-            print(error_message) 
+        try:
+            user.validation_checks(server)
+        except UserInputValidationException as e:
+            print("\033[31m",e,"\033[0m")
             failcount+=1
-            return User.Selection_screen(failcount)
+            continue_prompt = input("Retry? y/n:- ")
+            if continue_prompt.lower() in ("y","yes"):
+                return User.Selection_screen(failcount)
+            else: exit()
+            
 
         user.target_xp(server) #obtain the total xp needed + xp per segment
         time_sum = user.message_xp_time(server) #obtain the time estimate in days
@@ -474,8 +508,7 @@ Preset list:
     
 
     def validation_checks(self,server:Server):
-        isValid = True
-        error_reasons = "Following issues happened:"
+        sve = UserInputValidationException()
         # level wanted < max level for server if any, be > 0, be > initial level. Integer
         # initial level >= 0, integer
         # initial xp >= 0, integer
@@ -483,32 +516,28 @@ Preset list:
         # 0 <= voiceperweek <= 10,080
 
         if not((0 < self.level_wanted <= (server.def_settings.max_level)) and (self.level_wanted > self.initial_level)):
-            error_reasons += "\nLevel wanted needs to:"
-            if  not self.level_wanted < 0: error_reasons += " be a positive integer, "
-            elif not self.level_wanted <= server.def_settings.max_level: error_reasons += " be less or equal to server's max level, "
-            elif not self.level_wanted > self.initial_level: error_reasons += " be  greater than the initial level"
-            isValid = False
+            if  not self.level_wanted < 0: sve.add_exception(Exception("Level wanted must be a positive integer."))
+            elif not self.level_wanted <= server.def_settings.max_level: sve.add_exception(Exception("Level wanted must be less or equal to  server's max level."))
+            elif not self.level_wanted > self.initial_level: sve.add_exception(Exception("Level wanted must be greater than initial level."))
+
         
         if not (self.initial_level >= 0):
-            error_reasons += "\nInitial level needs to be a positive integer"
-            isValid = False
+            sve.add_exception(Exception("Initial level needs to be a positive integer"))
 
         if not (self.initial_xp >= 0):
-            error_reasons += "\nInitial xp needs to be a positive integer"
-            isValid = False
+            sve.add_exception(Exception("Initial xp needs to be a positive integer"))
 
         if not (0 < self.chatperday <= 1440):
-            error_reasons += "\nTime spent chatting must be a positive integer and less than 1440 minutes"
-            isValid = False
+            sve.add_exception(Exception("Time spent chatting must be a positive integer and less than 1440 minutes"))
 
         if not (0 <= (self.voiceperweek if self.voiceperweek!=None else -1) <= 10080):
             if self.voiceperweek == None:
                 pass
             else:
-                error_reasons += "\nTime in VC weekly must be a positive integer and less than 10080 minutes"
-                isValid = False
-        if not isValid: error_reasons += "\nPlease try again\n" + "-"*60
-        return (isValid,error_reasons)
+                sve.add_exception(Exception("Time in VC weekly must be a positive integer and less than 10080 minutes"))
+
+        if len(sve.exceptions) > 0:
+            raise sve
 
 
     
@@ -733,10 +762,14 @@ Preset list:
                 try:
                     self.current_level = server.Level_roles_list[server.Level_roles_list.index(self.user_roles[-1]) + 1].get_level #set the current level to the next level role
                 except IndexError:
-                    #index error means the user has the highest level role or no roles at all
-                    if self.current_level >= server.Level_roles_list[0].get_level:
-                        #get my brain to work on this cuz im lost
-                        self.current_level >= server.Level_roles_list[0].get_level
+                    try:
+                        #index error means the user has the highest level role or no roles at all
+                        if self.current_level >= server.Level_roles_list[0].get_level:
+                            #get my brain to work on this cuz im lost
+                            self.current_level >= server.Level_roles_list[0].get_level
+                    except IndexError:
+                        # It can happen that a server has no level roles.
+                        pass
 
 
 
@@ -751,8 +784,7 @@ Preset list:
                 try:
                     time_for_segment = segment / boosted_daily_rate #time in minutes for the segment
                 except ZeroDivisionError:
-                    errorMessage = "You can't gain xp if you don't chat or speak in vc."
-                    return print(errorMessage) if __name__ =='__main__' else errorMessage
+                    raise Exception("You can't gain xp if you don't chat or speak in vc.")
                 
                 try: print(f"time for {self.user_roles[0]}: {time_for_segment}") 
                 except:pass
@@ -769,7 +801,8 @@ Preset list:
         mmin_xp = server.message_settings.min_xp ; mmax_xp = server.message_settings.max_xp ; mcooldown = server.message_settings.cooldown #msg xp settings
         
         try: avg_m_xp = ((mmin_xp + mmax_xp)/2)/(mcooldown/60) #handling if cooldown = 0 or max xp = 0
-        except ZeroDivisionError: return "fraudulent value, cooldown cannot be 0 and max_xp >0 and  > minxp"
+        except ZeroDivisionError: 
+            raise Exception("fraudulent value, cooldown cannot be 0 and max_xp >0 and  > minxp")
         
         if self.voteboost: avg_m_xp *= 1.1
 
@@ -780,7 +813,8 @@ Preset list:
             vmin_xp = server.voice_settings.min_xp ; vmax_xp = server.voice_settings.max_xp ; vcooldown = server.voice_settings.cooldown #voice xp settings
             
             try: avg_v_xp = ((vmin_xp + vmax_xp)/2)/(vcooldown/60) #handling if cooldown = 0 or max xp = 0    
-            except ZeroDivisionError: return "fraudulent value, voice cooldown cannot be 0 and voice max_xp >0 and  > minxp" 
+            except ZeroDivisionError: 
+                raise Exception("fraudulent value, voice cooldown cannot be 0 and voice max_xp >0 and  > minxp") 
                 
             if self.voteboost: avg_v_xp *= 1.1
             
@@ -789,14 +823,14 @@ Preset list:
             minavg_time = self.total_xp_needed / (avg_m_xp + avg_v_xp) #minutes worth of xp, msg and voice
 
         else: # in the event where no voice settings
-            minavg_voice_time = 0 #no time estimate if no voice
+            minavg_voice_time = 0.0 #no time estimate if no voice
             minavg_time = minavg_chat_time #set to the time estimate to that of the regular chatting one
             
 
         return minavg_chat_time , minavg_voice_time , minavg_time
     
 
-    def get_time_estimate_variables(self,server = Server(),time_sum = False) -> tuple:
+    def get_time_estimate_variables(self,server:Server,time_sum = False) -> tuple:
         "Works just like the display time estimate, but instead returns a list of variables"
         "that can be used by external programs if they wish to format the display with more control"
         if not time_sum: #in case time sum was not calculated yet
@@ -814,14 +848,15 @@ Preset list:
 
         return time_display_variables
 
-    def display_time_estimate(self,time_sum,server = Server()) -> str: #display method for the time estimate
+    def display_time_estimate(self,time_sum,server:Server) -> None|str: #display method for the time estimate
         "Method designed for display in the Terminal. Returns a string that can be used."
         #functional so far but needs refining, make it display differently if no voice xp
+        try:
+            minavg_chat_time , minavg_voice_time , minavg_time = self.calculate_time_estimate(server)
+        except Exception as e:
+            print(e)
+            return
 
-        minavg_chat_time , minavg_voice_time , minavg_time = self.calculate_time_estimate(server)
-        
-        #funny work around to print an error/string from a supposedly float variable
-        if minavg_chat_time == str(minavg_chat_time): return print(minavg_chat_time)
 
 
         if (server.voice_settings.voice and (self.voiceperweek > 0)): #if voice settings enabled and person chats in vc
@@ -884,8 +919,8 @@ def test_default():
 
     print(user.target_xp(server))
     print(time_sum := user.message_xp_time(server))
-    user.display_time_estimate(time_sum)
+    user.display_time_estimate(time_sum,server)
 
 if __name__=='__main__':
-    #User.Selection_screen() #run the selection screen
-    test_mdds()
+    User.Selection_screen() #run the selection screen
+    #test_mdds()
