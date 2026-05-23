@@ -1,0 +1,568 @@
+from DiscordLogic.server import Server
+from DiscordLogic.roles import Role, LevelRole, NonLevelRole
+
+
+class UserConstants:
+    #Store constants about the user that do not change
+    def __init__(self,level_wanted=0, initial_level=0, initial_xp=0, chatperday=0, voiceperweek=0, voteboost=False
+                  ):
+        self.level_wanted = level_wanted
+        self.initial_level = initial_level
+        self.initial_xp = initial_xp
+        self.chatperday = chatperday
+        self.voiceperweek = voiceperweek
+        self.voteboost = voteboost
+        self.total_xp_needed = 0
+        self.xp_segment_list = [] #list of xp needed per segment, where a segment is defined as the xp needed to reach the next level role
+        self.roles_traversed = [] #list of level roles traversed to reach the target level
+
+    def get_all_constants(self):
+        return self.level_wanted,self.initial_level,self.initial_xp,self.chatperday,self.voiceperweek,self.voteboost
+    
+class UserDynamic:
+    #store dynamic variables about the user that change as they level up
+    def __init__(self):
+        self.current_level = 0
+        self.current_xp = 0
+        self.user_roles = []
+    
+    def get_all_dynamic(self):
+        return self.current_level,self.current_xp,self.user_roles
+    
+    def set_current_level(self,new_level):
+        self.current_level = new_level
+
+    def set_current_xp(self,new_xp):
+        self.current_xp = new_xp
+
+
+class UserInputValidationException(Exception):
+    def __init__(self) -> None:
+        self.exceptions:list[Exception] = []
+        super().__init__()
+    
+    def add_exception(self,exception:Exception):
+        self.exceptions.append(exception)
+
+    def __str__(self) -> str:
+        msg = "ERROR: Server settings validation fail for the following reasons:"
+        for error in self.exceptions:
+            msg += ("\n\t" + str(error))
+        return msg
+
+class User(UserConstants,UserDynamic):
+    """User class, chatperday and voiceperweek are in minutes"""
+    #Child class for the user, important for storing user-specific data
+    def __init__(self,level_wanted=0,initial_level=0,initial_xp=0,chatperday=0,voiceperweek=0,voteboost=False #prompted values
+                 ):
+        
+        UserConstants.__init__(self,level_wanted,initial_level,initial_xp,chatperday,voiceperweek,voteboost)
+        UserDynamic.__init__(self)
+
+    def serialize(self) -> dict:
+        return {
+            'level_wanted':self.level_wanted,
+            'initial_level':self.initial_level,
+            'initial_xp':self.initial_xp,
+            'chatperday':self.chatperday,
+            'voiceperweek':self.voiceperweek,
+            'voteboost':self.voteboost
+        }
+    
+    @staticmethod
+    def deserialize(user_data:dict) -> User:
+        return User(
+            user_data['level_wanted'],
+            user_data['initial_level'],
+            user_data['initial_xp'],
+            user_data['chatperday'],
+            user_data['voiceperweek'],
+            user_data['voteboost'],
+        )
+
+
+
+
+    @staticmethod #for terminal UI only
+    def create_user(server:Server) -> 'User' : #static method to create a user object by prompting the user for input
+        "Prompts values to create a User object and returns it"
+        try:
+            level_wanted=int(input("Enter the level which you want to reach:"))
+            initial_level=int(input("Enter the level you are at currently:"))
+            initial_xp=int(input("Enter the amount of xp you currently have:"))
+            chatperday=eval(input("How many minutes do you chat everyday?:"))
+            if server.voice_settings.voice and server.voice_settings != None: # type: ignore #default doesn't have voice xp | handled with check
+                voiceperweek=eval(input('How many minutes do you speak in VC per week?:'))
+            else:
+                voiceperweek = 0
+            voteboost=input("10% voteboost?y/n:-")
+
+            voteboost=True if voteboost in ('y','yes','yeah') else False
+        except TypeError:
+            print("Invalid input, please try again")
+            return User.create_user(server)
+
+        user = User(level_wanted,initial_level,initial_xp,chatperday,voiceperweek,voteboost)
+        user.current_level = initial_level
+        user.current_xp = initial_xp
+        
+        return user
+    
+    @staticmethod #for terminal UI only
+    def Selection_screen(failcount = 0):
+        if failcount > 5:
+            print("\nStopping the program. Failed attempt limit reached.")
+            exit()
+
+
+        print('''
+The program you are running is designed to allow a user to get an estimate of the time they will need to spend
+so as to reach a specific level in a Discord server. You will first be prompted with some possible presets.
+        
+Preset list:
+1 : default (The default preset for arcane, that is: no role XP boosts, and no voice leveling)
+2 : premium (Like default, but also includes voice leveling and message react leveling)
+3 : mdds (This is the preset for the Murder Drones Discord Server)
+4 : custom (Custom preset, more lengthy to set up but allows you to input custom Arcane Leveling settings, such as different random XP values)
+    ''')
+        
+        selected_preset=input('Enter the selected preset:').lower()
+        user : User
+        if selected_preset in ('1','default'):
+            server = Server.preset_default() #create server object
+            user = User.create_user(server) #create user object
+            preset_type = 'default'
+
+        elif selected_preset in ('2','premium'): 
+            server = Server.preset_premium() #create server object
+            user = User.create_user(server) ; #create user object
+            preset_type = 'premium'    
+
+        elif selected_preset in ('3','mdds'):
+            server = Server.create_mdds() #get server settings
+            user = User.create_user(server) #create user
+            user.prompt_non_level_roles(server) #prompt user for non-level roles
+            
+            preset_type = 'mdds'
+
+        elif selected_preset in ('4','custom'):
+            server = Server.create_custom()
+            user = User.create_user(server)
+            if len(server.Non_level_roles_list) > 0: user.prompt_non_level_roles(server)
+
+            preset_type = 'custom' #for when it's functional
+        
+        elif selected_preset in ('0','exit','stop'):
+            print("-"*40,"\nStopping the program.")
+            exit()
+
+        else:
+            print("-"*40,"\nPlease enter a valid value or press 0 to exit the program.\n","-"*40)
+            failcount+=1
+            return User.Selection_screen(failcount)
+        
+        try:
+            user.validation_checks(server)
+        except UserInputValidationException as e:
+            print("\033[31m",e,"\033[0m")
+            failcount+=1
+            continue_prompt = input("Retry? y/n:- ")
+            if continue_prompt.lower() in ("y","yes"):
+                return User.Selection_screen(failcount)
+            else: exit()
+            
+
+        user.target_xp(server) #obtain the total xp needed + xp per segment
+        time_sum = user.message_xp_time(server) #obtain the time estimate in days
+        user.display_time_estimate(time_sum,server) #display result
+        return preset_type
+    
+
+    def validation_checks(self,server:Server):
+        sve = UserInputValidationException()
+        # level wanted < max level for server if any, be > 0, be > initial level. Integer
+        # initial level >= 0, integer
+        # initial xp >= 0, integer
+        # 0 < chatperday <=1440
+        # 0 <= voiceperweek <= 10,080
+
+        if not((0 < self.level_wanted <= (server.def_settings.max_level)) and (self.level_wanted > self.initial_level)):
+            if  not self.level_wanted < 0: sve.add_exception(Exception("Level wanted must be a positive integer."))
+            elif not self.level_wanted <= server.def_settings.max_level: sve.add_exception(Exception("Level wanted must be less or equal to  server's max level."))
+            elif not self.level_wanted > self.initial_level: sve.add_exception(Exception("Level wanted must be greater than initial level."))
+
+        
+        if not (self.initial_level >= 0):
+            sve.add_exception(Exception("Initial level needs to be a positive integer"))
+
+        if not (self.initial_xp >= 0):
+            sve.add_exception(Exception("Initial xp needs to be a positive integer"))
+
+        if not (0 < self.chatperday <= 1440):
+            sve.add_exception(Exception("Time spent chatting must be a positive integer and less than 1440 minutes"))
+
+        if not (0 <= (self.voiceperweek if self.voiceperweek!=None else -1) <= 10080):
+            if self.voiceperweek == None:
+                pass
+            else:
+                sve.add_exception(Exception("Time in VC weekly must be a positive integer and less than 10080 minutes"))
+
+        if len(sve.exceptions) > 0:
+            raise sve
+
+
+    
+    def prompt_non_level_roles(self, server : Server): #for terminal UI only
+
+        non_level_list = server.Non_level_roles_list
+        proper_selection = False
+        while not proper_selection:
+            print(f'{("-")*40}\nThe following roles provide an xp boost. Please select the one(s) you have.')
+            role_number=0
+            print('Enter 0 for none.')
+            for role in non_level_list:
+                role_number+=1 
+                print(f'{role_number}:{role.get_name}')
+
+            selected_role_num=input('Enter the number of the role(s) you have. Separate them with a comma.\nEnter 0 for none\n-:')
+            if selected_role_num in ('0','none','no'):
+                return self.user_roles #no update since no role added
+            
+            selected_role_num=selected_role_num.split(',')
+            
+            try:
+                for role in selected_role_num:
+                    role=int(role.strip())-1 #simply removing any whitespaces, -1 for the index offset
+                    self.user_roles.append(non_level_list[role]) #using role num to append the actual rolename to the list
+                    proper_selection=True
+            except:
+                print('Please input the choice in the valid format')
+                continue
+        return self.user_roles
+    
+
+
+    def add_role(self, role): #add any role to the user
+        self.user_roles.append(role)
+
+    def remove_all_level_roles(self, server : Server): #removes all level roles from the user
+        for role in self.user_roles:
+            if role in server.Level_roles_list:
+                self.user_roles.remove(role)
+
+    def update_level_roles(self, server : Server): #works using the current level
+        "Edits the user's roles based on their current level"
+        settings = server.def_settings
+
+        for role in server.Level_roles_list: #this loops adds any level roles the user has unlocked to our dynamic list
+            
+            if self.current_level >= role.get_level: #check if user can get this role
+               
+                if settings.stack_rewards==True: #stack lvl roles
+
+                    self.user_roles.append(role) #simply add the role
+               
+                else: #don't stack lvl roles
+                    
+                    if server.Level_roles_list.index(role) == 0: #if index=0, then it means we are adding the first level roles. append.
+                        self.remove_all_level_roles(server) #remove all level roles first
+                        self.user_roles.append(role)
+                        continue
+
+                    else: #any following level role will be added and the previous one removed
+                        #print([x.get_name for x in self.user_roles],role.get_name)
+                        self.remove_all_level_roles(server)
+                        self.user_roles.append(role)
+                        #print([x.get_name() for x in user_roles],role.get_name())
+                        
+                        continue
+            else:
+                break #no more roles can be added
+        #after this loop is completed, we now have the actual, updated list of roles the user has.
+        return self.user_roles
+
+
+
+    def target_xp(self, server : Server): #calculates the total and segment xp needed
+        """Calculates and sets the user's total xp needed and xp needed for each level segment
+        Returns a tuple (total XP needed,xp segment list). Those values are each attributes of user class"""
+        
+        '''
+        general forumla for linear sum of xp till level n is:
+        sum_till_n=50*(n**2)+125*n+75 where n>0 | scratch this formula, it's flawed
+        better formula: S(n)= n/2 * [150 + (n - 1) * 100]
+        where n is the level we want to reach
+        '''
+        #start by checking if level role stacks, if yes, use a stack algo
+
+        sum_till_initial_xp = self.initial_level / 2 * (150 + (self.initial_level - 1) * 100) + self.initial_xp
+        
+        sum_till_wanted_xp = self.level_wanted / 2 * (150 + (self.level_wanted - 1) * 100)
+        
+        self.total_xp_needed = sum_till_wanted_xp - sum_till_initial_xp 
+        
+
+        #calculate sum of xp till next level role boundary
+
+        previous_role_level = self.initial_level #not exactly previous role level but we need to initialise it
+        previous_xp_sum = sum_till_initial_xp  #initialise the previous xp sum
+        #keep track of which level roles were traversed
+
+
+        for role in server.Level_roles_list:
+            #print(role.get_level,self.initial_level,self.level_wanted)
+            
+            if role.get_level < self.initial_level: #skip any roles below the user's current level
+                #print(f"{role.get_level} < {self.initial_level}")
+                previous_role_level = role.get_level
+                continue
+
+            if self.initial_level > previous_role_level: #
+                #print(f"{self.initial_level} > {previous_role_level}")
+                if self.level_wanted < role.get_level: #if the person wants a level below the next role level, we can simply append the total xp needed and break
+                    
+                    
+                    self.xp_segment_list.append(self.total_xp_needed)
+                    break
+
+                previous_role_level = self.initial_level
+            
+
+            if self.level_wanted < role.get_level:
+                sum_till_next_level = self.level_wanted / 2 * (150 + (self.level_wanted - 1) * 100) - previous_role_level / 2 * (150 + (previous_role_level - 1) * 100)
+                self.xp_segment_list.append(sum_till_next_level)
+                #print(f"{self.level_wanted} < {role.get_level}")
+                break
+
+            sum_till_next_level = role.get_level / 2 * (150 + (role.get_level - 1) * 100) - previous_role_level / 2 * (150 + (previous_role_level - 1) * 100) #calculate the xp needed for the next role
+            previous_role_level = role.get_level
+           
+            previous_xp_sum = sum_till_next_level
+            self.roles_traversed.append(role)
+            self.xp_segment_list.append(sum_till_next_level) #append the xp needed to the list
+
+            if server.Level_roles_list[-1] == role and self.level_wanted > role.get_level: #if the loop is on the last role and the wanted level is above the level of the role
+                
+                sum_xp_above_last_role = self.level_wanted / 2 * (150 + (self.level_wanted - 1) * 100) - previous_role_level / 2 * (150 + (previous_role_level - 1) * 100)
+                self.xp_segment_list.append(sum_xp_above_last_role)
+
+        if self.xp_segment_list == []: #if the list is still empty
+            self.xp_segment_list.append(self.total_xp_needed) #go with max xp needed
+
+        #by now we have the total xp needed and the xp needed for each segment(from one specific level to another)  
+        return self.total_xp_needed , self.xp_segment_list 
+
+    def message_xp_time(self, server  : Server) -> int: #function to calculate msg xp
+        """Calculates and returns the time taken to reach the desired level in xp/day units
+        More complex method that takes into account roles and whether they or boosts stack.
+        \nDEPENDS ON SEGMENT XP LIST"""
+
+        if len(self.xp_segment_list) == 0: #catch in the event where segment list wasn't calculated yet
+            self.target_xp(server)
+
+        def_settings = server.def_settings
+        xp_settings = server.message_settings
+        voice_settings = server.voice_settings
+        
+
+        #start with the message xp settings
+        mmin_xp = xp_settings.min_xp ; mmax_xp = xp_settings.max_xp ; mcooldown = xp_settings.cooldown
+        vmin_xp = voice_settings.min_xp ; vmax_xp = voice_settings.max_xp ; vcooldown = voice_settings.cooldown 
+
+        # Find the average boost (each boost per segment is averaged and then you multiply the total xp)
+        #keep track of which roles the user has for each segment and apply relevant boosts.
+        # add vote boost for as last
+
+        maverage_xp = (mmax_xp + mmin_xp) / 2
+        vaverage_xp = (vmax_xp + vmin_xp) / 2
+
+
+        try:
+            message_average_rate = maverage_xp / (mcooldown/60) #message xp per minute
+        except ZeroDivisionError:
+            message_average_rate = maverage_xp
+        
+        try:    
+            voice_average_rate = vaverage_xp / (vcooldown/60) #voice xp per minute
+        except ZeroDivisionError:
+            voice_average_rate = vaverage_xp
+
+
+        daily_message_rate = message_average_rate * self.chatperday #daily msg xp
+        daily_voice_rate = voice_average_rate * (self.voiceperweek/7) #daily voice xp
+        daily_xp_rate = daily_message_rate + daily_voice_rate
+
+        xp_multiplier = 1.1 if self.voteboost == True else 1.0 #+10% multiplier if voteboost
+
+        self.current_level = self.initial_level
+        self.current_xp = self.initial_xp
+
+        time_sum = 0
+        print(self.xp_segment_list)
+        #worth noting that stack reward is taken into account in the update_level_roles function
+        #first condition is if boosts stack (excluding voteboost)
+        if def_settings.stack_boosters:
+            
+            for segment in self.xp_segment_list:
+                
+                self.update_level_roles(server) #updates the user's roles based on current level for a segment
+                #print([x.get_name for x in self.user_roles],[x.get_name for x in server.Level_roles_list]) ; print(server.Level_roles_list.index(self.user_roles[-1]) + 1,print(self.user_roles[-1].get_name),print())
+                try:
+                    self.current_level = server.Level_roles_list[server.Level_roles_list.index(self.user_roles[-1]) + 1].get_level #set the current level to the next level role
+                except IndexError:
+                    pass #index error means the user has the highest level role
+
+                boosted_multiplier = xp_multiplier
+                for role in self.user_roles: #add the boost from every role
+                    boosted_multiplier += role.xpboost ; print(role)
+                    
+                
+                boosted_daily_rate = daily_xp_rate * boosted_multiplier
+                
+                time_for_segment = segment / boosted_daily_rate #time in minutes for the segment
+                print(f"time for {self.user_roles}: {time_for_segment}")
+                #increment the time sum
+                time_sum += time_for_segment
+            
+        else: #if boosts don't stack
+            print(self.xp_segment_list)
+            for segment in self.xp_segment_list:
+                
+                self.update_level_roles(server) #updates the user's roles based on current level for a segment
+                #print([x.get_name for x in self.user_roles],[x.get_name for x in server.Level_roles_list]) ; print(server.Level_roles_list.index(self.user_roles[-1]) + 1,print(self.user_roles[-1].get_name),print())
+                try:
+                    self.current_level = server.Level_roles_list[server.Level_roles_list.index(self.user_roles[-1]) + 1].get_level #set the current level to the next level role
+                except IndexError:
+                    try:
+                        #index error means the user has the highest level role or no roles at all
+                        if self.current_level >= server.Level_roles_list[0].get_level:
+                            #get my brain to work on this cuz im lost
+                            self.current_level >= server.Level_roles_list[0].get_level
+                    except IndexError:
+                        # It can happen that a server has no level roles.
+                        pass
+
+
+
+
+                
+                #print(f"role before boost: {self.user_roles[0]}")
+                largest_boost = Role.find_largest_boost(self.user_roles) #find the largest boost from the user's roles
+                print(largest_boost)
+                boosted_multiplier = xp_multiplier + largest_boost
+                
+                boosted_daily_rate = daily_xp_rate * boosted_multiplier
+                try:
+                    time_for_segment = segment / boosted_daily_rate #time in minutes for the segment
+                except ZeroDivisionError:
+                    raise Exception("You can't gain xp if you don't chat or speak in vc.")
+                
+                try: print(f"time for {self.user_roles[0]}: {time_for_segment}") 
+                except:pass
+                #increment the time sum
+                time_sum += time_for_segment
+                
+        
+        return time_sum #time in days
+
+    def calculate_time_estimate(self,server : Server): #requires cleaning
+        "This method returns the time estimates for message, voice and total (message + voice)"
+        "Simple calcuation, that does not take into considerations roles"
+        
+        mmin_xp = server.message_settings.min_xp ; mmax_xp = server.message_settings.max_xp ; mcooldown = server.message_settings.cooldown #msg xp settings
+        
+        try: avg_m_xp = ((mmin_xp + mmax_xp)/2)/(mcooldown/60) #handling if cooldown = 0 or max xp = 0
+        except ZeroDivisionError: 
+            raise Exception("fraudulent value, cooldown cannot be 0 and max_xp >0 and  > minxp")
+        
+        if self.voteboost: avg_m_xp *= 1.1
+
+        minavg_chat_time = self.total_xp_needed / (avg_m_xp ) #minutes worth of xp, msg only
+        
+        if server.voice_settings.voice: #if voice xp settings present and enabled
+            
+            vmin_xp = server.voice_settings.min_xp ; vmax_xp = server.voice_settings.max_xp ; vcooldown = server.voice_settings.cooldown #voice xp settings
+            
+            try: avg_v_xp = ((vmin_xp + vmax_xp)/2)/(vcooldown/60) #handling if cooldown = 0 or max xp = 0    
+            except ZeroDivisionError: 
+                raise Exception("fraudulent value, voice cooldown cannot be 0 and voice max_xp >0 and  > minxp") 
+                
+            if self.voteboost: avg_v_xp *= 1.1
+            
+            
+            minavg_voice_time = self.total_xp_needed / (avg_v_xp ) #minutes worth of xp, voice only
+            minavg_time = self.total_xp_needed / (avg_m_xp + avg_v_xp) #minutes worth of xp, msg and voice
+
+        else: # in the event where no voice settings
+            minavg_voice_time = 0.0 #no time estimate if no voice
+            minavg_time = minavg_chat_time #set to the time estimate to that of the regular chatting one
+            
+
+        return minavg_chat_time , minavg_voice_time , minavg_time
+    
+
+    def get_time_estimate_variables(self,server:Server,time_sum = False) -> tuple:
+        "Works just like the display time estimate, but instead returns a list of variables"
+        "that can be used by external programs if they wish to format the display with more control"
+        if not time_sum: #in case time sum was not calculated yet
+            time_sum = self.message_xp_time(server)
+        
+        minavg_chat_time , minavg_voice_time , minavg_time = self.calculate_time_estimate(server)
+        
+        time_display_variables = (
+            minavg_chat_time, #rough time estimate
+            minavg_voice_time, #rough time estimate
+            minavg_time, #rough time estimate
+            time_sum #role-based and daily chat time based estimate
+        )
+        #other variables should be accessed using the user attributes.
+
+        return time_display_variables
+
+    def display_time_estimate(self,time_sum,server:Server) -> None|str: #display method for the time estimate
+        "Method designed for display in the Terminal. Returns a string that can be used."
+        #functional so far but needs refining, make it display differently if no voice xp
+        try:
+            minavg_chat_time , minavg_voice_time , minavg_time = self.calculate_time_estimate(server)
+        except Exception as e:
+            print(e)
+            return
+
+
+
+        if (server.voice_settings.voice and (self.voiceperweek > 0)): #if voice settings enabled and person chats in vc
+
+            display_text = f"""{"-"*45}
+Here are the estimates:
+            
+Total XP needed to reach level {self.level_wanted}: {self.total_xp_needed}     
+It would take {round(minavg_chat_time)} minutes if you only chat non-stop(no role boost)
+It would take {round(minavg_voice_time)} minutes if you only voice chat non-stop(no role boost)
+It would take {round(minavg_time)} minutes if you both chat and voice chat non-stop(no role boost)
+
+Given you chat {self.chatperday} minutes daily and voice chat {self.voiceperweek} minutes weekly, taking into consideration boosts, roles and Arcane settings:
+
+You would reach it in {round(time_sum)} day(s) or {round(time_sum*24,2)} hours or {round((time_sum*24*60),2)} minutes.
+Note: The above estimate is more accurate given larger XP wanted to XP gained daily ratios.
+It would take longer in reality given no human can send a message exactly when the cooldown ends.
+{"-"*45}"""
+
+        else:
+            display_text = f"""{"-"*45}
+Here are the estimates:
+            
+Total XP needed to reach level {self.level_wanted}: {self.total_xp_needed}     
+It would take {round(minavg_chat_time)} minutes if you chat non-stop (no role boost)
+
+Given you chat {self.chatperday} minutes daily, taking into consideration boosts, roles and Arcane settings:
+
+You would reach it in {round(time_sum)} day(s) or {round(time_sum*24,2)} hours or {round((time_sum*24*60),2)} minutes.
+Note: The above estimate is more accurate given larger XP wanted to XP gained daily ratios.
+It would take longer in reality given no human can send a message exactly when the cooldown ends.
+{"-"*45}"""            
+
+
+        
+
+        return print(display_text) if __name__ == '__main__' else display_text
+    

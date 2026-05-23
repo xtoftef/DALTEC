@@ -1,0 +1,34 @@
+{
+    "server_data": {
+        "server_name": "MyServer",
+        "def_settings": {
+            "curve": "Linear",
+            "multiplier": 1,
+            "max_level": Infinity,
+            "stack_rewards": true,
+            "stack_boosters": false
+        },
+        "message_settings": {
+            "min_xp": 15,
+            "max_xp": 40,
+            "cooldown": 60
+        },
+        "voice_settings": {
+            "min_xp": 15,
+            "max_xp": 40,
+            "cooldown": 180,
+            "min_members": 5,
+            "voice": true
+        },
+        "level_roles_list": [],
+        "non_level_roles_list": []
+    },
+    "user_data": {
+        "level_wanted": 60,
+        "initial_level": 0,
+        "initial_xp": 0,
+        "chatperday": 60,
+        "voiceperweek": 60,
+        "voteboost": false
+    }
+}
